@@ -34,6 +34,7 @@ type SpeakState = {
 	lastText: string;
 	player?: ChildProcess;
 	lastTempDir?: string;
+	speechController?: AbortController;
 };
 
 type PersistedConfig = Partial<Pick<SpeakState,
@@ -177,6 +178,9 @@ async function ensurePlayer(): Promise<string[] | undefined> {
 }
 
 async function stopPlayback(state: SpeakState): Promise<void> {
+	state.speechController?.abort();
+	state.speechController = undefined;
+
 	if (state.player && !state.player.killed) {
 		state.player.kill();
 	}
@@ -252,24 +256,47 @@ async function speak(text: string, state: SpeakState, signal?: AbortSignal): Pro
 
 	await stopPlayback(state);
 
-	const audio = await synthesize(speechText, state, signal);
-	const dir = await mkdtemp(path.join(tmpdir(), "pi-elevenlabs-tts-"));
-	const file = path.join(dir, "speech.mp3");
-	await writeFile(file, audio);
+	const controller = new AbortController();
+	state.speechController = controller;
+	const speechSignal = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
+	let dir: string | undefined;
 
-	state.lastTempDir = dir;
-	state.player = spawn(player[0]!, [...player.slice(1), file], { stdio: "ignore" });
-	state.player.once("exit", () => {
-		rm(dir, { recursive: true, force: true }).catch(() => undefined);
-		if (state.lastTempDir === dir) state.lastTempDir = undefined;
-	});
+	try {
+		const audio = await synthesize(speechText, state, speechSignal);
+		if (speechSignal.aborted) return "Speech cancelled.";
 
-	state.player.once("error", () => {
-		rm(dir, { recursive: true, force: true }).catch(() => undefined);
-		if (state.lastTempDir === dir) state.lastTempDir = undefined;
-	});
+		dir = await mkdtemp(path.join(tmpdir(), "pi-elevenlabs-tts-"));
+		if (speechSignal.aborted) return "Speech cancelled.";
 
-	return `Speaking ${speechText.length} characters with ${state.voiceId}.`;
+		const file = path.join(dir, "speech.mp3");
+		await writeFile(file, audio);
+		if (speechSignal.aborted) return "Speech cancelled.";
+
+		state.lastTempDir = dir;
+		const spawnedPlayer = spawn(player[0]!, [...player.slice(1), file], { stdio: "ignore" });
+		state.player = spawnedPlayer;
+
+		const cleanup = () => {
+			rm(dir!, { recursive: true, force: true }).catch(() => undefined);
+			if (state.lastTempDir === dir) state.lastTempDir = undefined;
+			if (state.player === spawnedPlayer) state.player = undefined;
+			if (state.speechController === controller) state.speechController = undefined;
+		};
+
+		spawnedPlayer.once("exit", cleanup);
+		spawnedPlayer.once("error", cleanup);
+
+		return `Speaking ${speechText.length} characters with ${state.voiceId}.`;
+	} catch (error) {
+		if (speechSignal.aborted) return "Speech cancelled.";
+		throw error;
+	} finally {
+		if (state.speechController === controller && !state.player) state.speechController = undefined;
+		if (speechSignal.aborted && dir) {
+			await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+			if (state.lastTempDir === dir) state.lastTempDir = undefined;
+		}
+	}
 }
 
 function updateStatus(state: SpeakState, ctx: ExtensionContext | ExtensionCommandContext) {
@@ -385,6 +412,11 @@ export default function (pi: ExtensionAPI) {
 	pi.on("session_start", async (_event, ctx) => {
 		restorePersistedConfig(state, ctx);
 		if (ctx.hasUI) updateStatus(state, ctx);
+	});
+
+	pi.on("input", async () => {
+		await stopPlayback(state);
+		return { action: "continue" };
 	});
 
 	pi.on("agent_end", async (event, ctx) => {
