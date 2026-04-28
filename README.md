@@ -1,6 +1,6 @@
 # pi-elevenlabs-tts
 
-Pi extension that reads assistant text responses aloud with ElevenLabs text-to-speech. Tool calls and tool results are ignored. Bare `http://` and `https://` URL schemes are removed before speech. Current playback is stopped when the user submits a new message. On macOS, TTS skips playback by default when `pmset` reports active system audio or WebRTC audio activity.
+Pi extension that reads assistant text responses aloud with ElevenLabs text-to-speech. Tool calls and tool results are ignored. Bare `http://` and `https://` URL schemes are removed before speech. Current playback is stopped when the user submits a new message. On macOS, TTS skips playback by default when `pmset` reports active system audio or WebRTC audio activity, and the Pi status line shows when audio is blocking speech.
 
 ## Requirements
 
@@ -79,6 +79,7 @@ Environment variables:
 | `ELEVENLABS_MAX_CHARS` | `4000` | Max characters spoken per response |
 | `ELEVENLABS_STRIP_CODE_BLOCKS` | `true` | Remove fenced code blocks from spoken text |
 | `ELEVENLABS_SKIP_WHEN_AUDIO_ACTIVE` | `true` | On macOS, skip TTS when `pmset` reports active output audio or WebRTC audio activity |
+| `ELEVENLABS_AUDIO_ACTIVE_STATUS_INTERVAL_MS` | `30000` | Status-line polling interval for macOS audio activity |
 | `ELEVENLABS_STABILITY` | ElevenLabs default | Voice stability, `0`-`1` |
 | `ELEVENLABS_SIMILARITY_BOOST` | ElevenLabs default | Similarity boost, `0`-`1` |
 | `ELEVENLABS_STYLE` | ElevenLabs default | Style exaggeration, `0`-`1` |

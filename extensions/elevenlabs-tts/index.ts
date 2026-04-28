@@ -12,6 +12,7 @@ const DEFAULT_OUTPUT_FORMAT = "mp3_44100_128";
 const DEFAULT_API_BASE = "https://api.elevenlabs.io";
 const DEFAULT_MAX_CHARS = 4000;
 const DEFAULT_AUDIO_ACTIVE_CHECK_TIMEOUT_MS = 1000;
+const DEFAULT_AUDIO_ACTIVE_STATUS_INTERVAL_MS = 30000;
 const MAC_AUDIO_ACTIVE_PATTERN = /NoIdleSleepAssertion named: "(?:Playing audio|WebRTC has active PeerConnections)"|Resources:\s+audio-out\b/i;
 
 type AssistantMessage = {
@@ -35,9 +36,11 @@ type SpeakState = {
 	speed?: number;
 	useSpeakerBoost?: boolean;
 	lastText: string;
+	audioActive: boolean;
 	player?: ChildProcess;
 	lastTempDir?: string;
 	speechController?: AbortController;
+	statusInterval?: ReturnType<typeof setInterval>;
 };
 
 type PersistedConfig = Partial<Pick<SpeakState,
@@ -339,9 +342,38 @@ async function speak(text: string, state: SpeakState, signal?: AbortSignal): Pro
 
 function updateStatus(state: SpeakState, ctx: ExtensionContext | ExtensionCommandContext) {
 	const theme = ctx.ui.theme;
-	const icon = state.enabled ? "🔊" : "🔇";
-	const text = `${icon} 11Labs ${state.enabled ? "on" : "off"}`;
-	ctx.ui.setStatus(EXTENSION_ID, theme.fg(state.enabled ? "success" : "dim", text));
+	const audioBlocked = state.enabled && state.skipWhenAudioActive && state.audioActive;
+	const icon = audioBlocked ? "🔕" : state.enabled ? "🔊" : "🔇";
+	const text = audioBlocked ? `${icon} 11Labs audio` : `${icon} 11Labs ${state.enabled ? "on" : "off"}`;
+	const color = audioBlocked ? "warning" : state.enabled ? "success" : "dim";
+	ctx.ui.setStatus(EXTENSION_ID, theme.fg(color, text));
+}
+
+async function refreshAudioActiveStatus(state: SpeakState, ctx: ExtensionContext | ExtensionCommandContext): Promise<void> {
+	const audioActive = state.enabled && state.skipWhenAudioActive && await isMacAudioActive();
+	if (state.audioActive !== audioActive) {
+		state.audioActive = audioActive;
+		updateStatus(state, ctx);
+	}
+}
+
+function startStatusMonitor(state: SpeakState, ctx: ExtensionContext) {
+	if (state.statusInterval) clearInterval(state.statusInterval);
+	state.statusInterval = undefined;
+	if (!ctx.hasUI) return;
+
+	updateStatus(state, ctx);
+	void refreshAudioActiveStatus(state, ctx);
+	if (process.platform !== "darwin") return;
+
+	state.statusInterval = setInterval(() => {
+		void refreshAudioActiveStatus(state, ctx);
+	}, envInt("ELEVENLABS_AUDIO_ACTIVE_STATUS_INTERVAL_MS", DEFAULT_AUDIO_ACTIVE_STATUS_INTERVAL_MS));
+}
+
+function stopStatusMonitor(state: SpeakState) {
+	if (state.statusInterval) clearInterval(state.statusInterval);
+	state.statusInterval = undefined;
 }
 
 function createInitialState(): SpeakState {
@@ -360,6 +392,7 @@ function createInitialState(): SpeakState {
 		speed: envFloat("ELEVENLABS_SPEED"),
 		useSpeakerBoost: envOptionalFlag("ELEVENLABS_USE_SPEAKER_BOOST"),
 		lastText: "",
+		audioActive: false,
 	};
 }
 
@@ -453,7 +486,7 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("session_start", async (_event, ctx) => {
 		restorePersistedConfig(state, ctx);
-		if (ctx.hasUI) updateStatus(state, ctx);
+		startStatusMonitor(state, ctx);
 	});
 
 	pi.on("input", async () => {
@@ -478,6 +511,7 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on("session_shutdown", async () => {
+		stopStatusMonitor(state);
 		await stopPlayback(state);
 	});
 
@@ -556,7 +590,9 @@ export default function (pi: ExtensionAPI) {
 				}
 
 				if (shouldPersist) pi.appendEntry(EXTENSION_ID, persistedConfig(state));
+				if (!state.skipWhenAudioActive) state.audioActive = false;
 				updateStatus(state, ctx);
+				void refreshAudioActiveStatus(state, ctx);
 				ctx.ui.notify(`ElevenLabs TTS config: ${configSummary(state)}`, "info");
 			} catch (error) {
 				ctx.ui.notify(error instanceof Error ? error.message : String(error), "error");
