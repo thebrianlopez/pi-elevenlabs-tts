@@ -20,6 +20,7 @@
   },
   "homepage": "https://github.com/ajsharp/pi-elevenlabs-tts#readme",
   "files": [
+    "CHANGELOG.md",
     "README.md",
     "extensions"
   ],

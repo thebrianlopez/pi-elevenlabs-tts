@@ -1,6 +1,6 @@
 # pi-elevenlabs-tts
 
-Pi extension that reads assistant text responses aloud with ElevenLabs text-to-speech. Tool calls and tool results are ignored. Bare `http://` and `https://` URL schemes are removed before speech. Current playback is stopped when the user submits a new message.
+Pi extension that reads assistant text responses aloud with ElevenLabs text-to-speech. Tool calls and tool results are ignored. Bare `http://` and `https://` URL schemes are removed before speech. Current playback is stopped when the user submits a new message. On macOS, TTS skips playback by default when `pmset` reports active system audio or WebRTC audio activity.
 
 ## Requirements
 
@@ -53,6 +53,7 @@ Inside Pi:
 /speak voices [search]         # list available ElevenLabs voices
 /speak voice <voice-id>        # set voice
 /speak model <model-id>        # set TTS model
+/speak skip-when-audio on|off  # skip TTS when macOS reports active audio
 /speak stability <0-1>         # set voice stability
 /speak similarity <0-1>        # set similarity boost
 /speak style <0-1>             # set style exaggeration
@@ -77,6 +78,7 @@ Environment variables:
 | `ELEVENLABS_API_BASE` | `https://api.elevenlabs.io` | API base URL |
 | `ELEVENLABS_MAX_CHARS` | `4000` | Max characters spoken per response |
 | `ELEVENLABS_STRIP_CODE_BLOCKS` | `true` | Remove fenced code blocks from spoken text |
+| `ELEVENLABS_SKIP_WHEN_AUDIO_ACTIVE` | `true` | On macOS, skip TTS when `pmset` reports active output audio or WebRTC audio activity |
 | `ELEVENLABS_STABILITY` | ElevenLabs default | Voice stability, `0`-`1` |
 | `ELEVENLABS_SIMILARITY_BOOST` | ElevenLabs default | Similarity boost, `0`-`1` |
 | `ELEVENLABS_STYLE` | ElevenLabs default | Style exaggeration, `0`-`1` |

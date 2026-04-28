@@ -17,6 +17,7 @@ Useful Pi lifecycle details for this extension, to avoid re-reading the Pi docs 
 - `pi.on("agent_end", ...)` fires once per user prompt after the agent finishes. This package extracts the latest assistant text there and starts ElevenLabs playback.
 - `pi.on("session_shutdown", ...)` is the cleanup hook; stop any child audio player and remove temp audio dirs there.
 - `pi.registerCommand("speak", ...)` defines the `/speak` command family. Extension commands are handled before the `input` event, so command-specific stop behavior must be implemented in the command handler if needed.
+- macOS audio-active detection uses `pmset -g assertions` before synthesis and skips TTS when it sees active output audio or WebRTC audio assertions. This is permission-free but heuristic-based.
 - Persist session-scoped extension state with `pi.appendEntry(customType, data)` and restore it by scanning `ctx.sessionManager.getBranch()` for `custom` entries with `customType === EXTENSION_ID`.
 - `ctx.hasUI` should be checked before UI-only status/notification work outside command handlers or other guaranteed-UI contexts.
 

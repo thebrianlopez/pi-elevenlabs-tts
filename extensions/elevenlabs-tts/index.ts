@@ -11,6 +11,8 @@ const DEFAULT_MODEL_ID = "eleven_turbo_v2_5";
 const DEFAULT_OUTPUT_FORMAT = "mp3_44100_128";
 const DEFAULT_API_BASE = "https://api.elevenlabs.io";
 const DEFAULT_MAX_CHARS = 4000;
+const DEFAULT_AUDIO_ACTIVE_CHECK_TIMEOUT_MS = 1000;
+const MAC_AUDIO_ACTIVE_PATTERN = /NoIdleSleepAssertion named: "(?:Playing audio|WebRTC has active PeerConnections)"|Resources:\s+audio-out\b/i;
 
 type AssistantMessage = {
 	role: "assistant";
@@ -26,6 +28,7 @@ type SpeakState = {
 	apiBase: string;
 	maxChars: number;
 	stripCodeBlocks: boolean;
+	skipWhenAudioActive: boolean;
 	stability?: number;
 	similarityBoost?: number;
 	style?: number;
@@ -45,6 +48,7 @@ type PersistedConfig = Partial<Pick<SpeakState,
 	| "apiBase"
 	| "maxChars"
 	| "stripCodeBlocks"
+	| "skipWhenAudioActive"
 	| "stability"
 	| "similarityBoost"
 	| "style"
@@ -177,6 +181,36 @@ async function ensurePlayer(): Promise<string[] | undefined> {
 	return undefined;
 }
 
+async function isMacAudioActive(): Promise<boolean> {
+	if (process.platform !== "darwin") return false;
+
+	return new Promise((resolve) => {
+		let output = "";
+		let settled = false;
+		const child = spawn("pmset", ["-g", "assertions"], { stdio: ["ignore", "pipe", "ignore"] });
+		const finish = (active: boolean) => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			resolve(active);
+		};
+		const timer = setTimeout(() => {
+			child.kill();
+			finish(false);
+		}, DEFAULT_AUDIO_ACTIVE_CHECK_TIMEOUT_MS);
+
+		child.stdout?.on("data", (chunk: Buffer) => {
+			output += chunk.toString("utf8");
+			if (MAC_AUDIO_ACTIVE_PATTERN.test(output)) {
+				child.kill();
+				finish(true);
+			}
+		});
+		child.once("error", () => finish(false));
+		child.once("exit", () => finish(MAC_AUDIO_ACTIVE_PATTERN.test(output)));
+	});
+}
+
 async function stopPlayback(state: SpeakState): Promise<void> {
 	state.speechController?.abort();
 	state.speechController = undefined;
@@ -256,6 +290,10 @@ async function speak(text: string, state: SpeakState, signal?: AbortSignal): Pro
 
 	await stopPlayback(state);
 
+	if (state.skipWhenAudioActive && await isMacAudioActive()) {
+		return "Skipped TTS because system audio is active.";
+	}
+
 	const controller = new AbortController();
 	state.speechController = controller;
 	const speechSignal = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
@@ -315,6 +353,7 @@ function createInitialState(): SpeakState {
 		apiBase: process.env.ELEVENLABS_API_BASE ?? DEFAULT_API_BASE,
 		maxChars: envInt("ELEVENLABS_MAX_CHARS", DEFAULT_MAX_CHARS),
 		stripCodeBlocks: envFlag("ELEVENLABS_STRIP_CODE_BLOCKS", true),
+		skipWhenAudioActive: envFlag("ELEVENLABS_SKIP_WHEN_AUDIO_ACTIVE", true),
 		stability: envFloat("ELEVENLABS_STABILITY"),
 		similarityBoost: envFloat("ELEVENLABS_SIMILARITY_BOOST"),
 		style: envFloat("ELEVENLABS_STYLE"),
@@ -333,6 +372,7 @@ function persistedConfig(state: SpeakState): PersistedConfig {
 		apiBase: state.apiBase,
 		maxChars: state.maxChars,
 		stripCodeBlocks: state.stripCodeBlocks,
+		skipWhenAudioActive: state.skipWhenAudioActive,
 		stability: state.stability,
 		similarityBoost: state.similarityBoost,
 		style: state.style,
@@ -349,6 +389,7 @@ function applyPersistedConfig(state: SpeakState, config: PersistedConfig) {
 	if (typeof config.apiBase === "string") state.apiBase = config.apiBase;
 	if (typeof config.maxChars === "number") state.maxChars = config.maxChars;
 	if (typeof config.stripCodeBlocks === "boolean") state.stripCodeBlocks = config.stripCodeBlocks;
+	if (typeof config.skipWhenAudioActive === "boolean") state.skipWhenAudioActive = config.skipWhenAudioActive;
 	if (typeof config.stability === "number") state.stability = config.stability;
 	if (typeof config.similarityBoost === "number") state.similarityBoost = config.similarityBoost;
 	if (typeof config.style === "number") state.style = config.style;
@@ -384,6 +425,7 @@ function configSummary(state: SpeakState): string {
 		`enabled=${state.enabled}`,
 		`voice=${state.voiceId}`,
 		`model=${state.modelId}`,
+		`skipWhenAudioActive=${state.skipWhenAudioActive}`,
 		`stability=${state.stability ?? "default"}`,
 		`similarity=${state.similarityBoost ?? "default"}`,
 		`style=${state.style ?? "default"}`,
@@ -440,7 +482,7 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.registerCommand("speak", {
-		description: "Control ElevenLabs TTS: /speak on|off|last|stop|status|voices [search]|voice <id>|model <id>|stability <0-1>|similarity <0-1>|style <0-1>|speed <0.7-1.2>|boost on|off",
+		description: "Control ElevenLabs TTS: /speak on|off|last|stop|status|voices [search]|voice <id>|model <id>|skip-when-audio on|off|stability <0-1>|similarity <0-1>|style <0-1>|speed <0.7-1.2>|boost on|off",
 		handler: async (args, ctx) => {
 			const [command, ...rest] = args.trim().split(/\s+/).filter(Boolean);
 			const value = rest.join(" ");
@@ -477,6 +519,11 @@ export default function (pi: ExtensionAPI) {
 						state.modelId = value;
 						shouldPersist = true;
 						break;
+					case "skip-when-audio":
+					case "skip-when-audio-active":
+						state.skipWhenAudioActive = parseBoolean(value, "skip-when-audio");
+						shouldPersist = true;
+						break;
 					case "stability":
 						state.stability = parseNumber(value, "stability", 0, 1);
 						shouldPersist = true;
@@ -505,7 +552,7 @@ export default function (pi: ExtensionAPI) {
 					case "config":
 						break;
 					default:
-						throw new Error("Usage: /speak on|off|last|stop|status|voices [search]|voice <id>|model <id>|stability <0-1>|similarity <0-1>|style <0-1>|speed <0.7-1.2>|boost on|off|reset");
+						throw new Error("Usage: /speak on|off|last|stop|status|voices [search]|voice <id>|model <id>|skip-when-audio on|off|stability <0-1>|similarity <0-1>|style <0-1>|speed <0.7-1.2>|boost on|off|reset");
 				}
 
 				if (shouldPersist) pi.appendEntry(EXTENSION_ID, persistedConfig(state));
