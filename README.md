@@ -1,6 +1,6 @@
 # pi-elevenlabs-tts
 
-Pi extension that reads assistant text responses aloud with ElevenLabs text-to-speech. Tool calls and tool results are ignored.
+Pi extension that reads assistant text responses aloud with ElevenLabs text-to-speech. Tool calls and tool results are ignored. Bare `http://` and `https://` URL schemes are removed before speech.
 
 ## Requirements
 

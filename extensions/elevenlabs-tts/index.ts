@@ -128,8 +128,16 @@ function latestAssistantText(messages: unknown[]): string {
 	return "";
 }
 
+function stripUrlSchemes(text: string): string {
+	return text.replace(/\bhttps?:\/\/([^\s<>"')\]]+)/gi, (_match, url: string) => {
+		const trailingPunctuation = url.match(/[.,!?;:]+$/)?.[0] ?? "";
+		const strippedUrl = trailingPunctuation ? url.slice(0, -trailingPunctuation.length) : url;
+		return `${strippedUrl}${trailingPunctuation}`;
+	});
+}
+
 function textForSpeech(text: string, state: SpeakState): string {
-	let result = text
+	let result = stripUrlSchemes(text)
 		.replace(/\u001b\[[0-9;]*m/g, "")
 		.replace(/\[([^\]]+)\]\(([^)]+)\)/g, "$1")
 		.replace(/^#{1,6}\s+/gm, "")
