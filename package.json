@@ -1,0 +1,29 @@
+{
+  "name": "pi-elevenlabs-tts",
+  "version": "0.1.0",
+  "description": "Pi extension that reads assistant responses aloud with ElevenLabs text-to-speech.",
+  "type": "module",
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "elevenlabs",
+    "tts",
+    "text-to-speech"
+  ],
+  "license": "MIT",
+  "pi": {
+    "extensions": [
+      "./extensions"
+    ]
+  },
+  "scripts": {
+    "check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  },
+  "peerDependencies": {
+    "@mariozechner/pi-coding-agent": "*"
+  }
+}
