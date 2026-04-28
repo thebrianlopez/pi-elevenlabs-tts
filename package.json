@@ -1,7 +1,7 @@
 {
   "name": "pi-elevenlabs-tts",
   "version": "0.1.0",
-  "description": "Pi extension that reads assistant responses aloud with ElevenLabs text-to-speech.",
+  "description": "Pi extension that reads assistant text responses aloud with ElevenLabs text-to-speech.",
   "type": "module",
   "keywords": [
     "pi-package",
@@ -11,6 +11,18 @@
     "text-to-speech"
   ],
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ajsharp/pi-elevenlabs-tts.git"
+  },
+  "bugs": {
+    "url": "https://github.com/ajsharp/pi-elevenlabs-tts/issues"
+  },
+  "homepage": "https://github.com/ajsharp/pi-elevenlabs-tts#readme",
+  "files": [
+    "README.md",
+    "extensions"
+  ],
   "pi": {
     "extensions": [
       "./extensions"
