@@ -240,13 +240,15 @@ export default function (pi: ExtensionAPI) {
 		state.lastText = latestAssistantText(event.messages as unknown[]);
 		if (!state.enabled || !state.lastText) return;
 
+		// Capture ctx properties before awaiting. Pi invalidates extension contexts during
+		// shutdown/reload, and print-mode sessions can shut down immediately after agent_end.
+		const signal = ctx.signal;
+		const notify = ctx.hasUI ? ctx.ui.notify.bind(ctx.ui) : undefined;
+
 		try {
-			await speak(state.lastText, state, ctx.signal);
-			if (ctx.hasUI) updateStatus(state, ctx);
+			await speak(state.lastText, state, signal);
 		} catch (error) {
-			if (ctx.hasUI) {
-				ctx.ui.notify(`ElevenLabs TTS failed: ${error instanceof Error ? error.message : String(error)}`, "error");
-			}
+			notify?.(`ElevenLabs TTS failed: ${error instanceof Error ? error.message : String(error)}`, "error");
 		}
 	});
 
