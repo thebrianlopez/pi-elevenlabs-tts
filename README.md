@@ -1,6 +1,6 @@
 # pi-elevenlabs-tts
 
-Pi extension that reads assistant responses aloud with ElevenLabs text-to-speech.
+Pi extension that reads assistant text responses aloud with ElevenLabs text-to-speech. Tool calls and tool results are ignored.
 
 ## Requirements
 

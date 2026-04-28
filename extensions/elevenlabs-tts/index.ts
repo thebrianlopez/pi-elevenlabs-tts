@@ -14,7 +14,7 @@ const DEFAULT_MAX_CHARS = 4000;
 
 type AssistantMessage = {
 	role: "assistant";
-	content?: Array<{ type: string; text?: string; thinking?: string }>;
+	content?: Array<{ type: string; text?: string; thinking?: string; id?: string; name?: string; arguments?: Record<string, unknown> }>;
 	stopReason?: string;
 };
 
@@ -68,8 +68,12 @@ async function readApiKey(): Promise<string | undefined> {
 	}
 }
 
+function hasToolCall(message: AssistantMessage): boolean {
+	return message.stopReason === "toolUse" || (message.content ?? []).some((part) => part.type === "toolCall");
+}
+
 function extractAssistantText(message: AssistantMessage | undefined): string {
-	if (!message?.content) return "";
+	if (!message?.content || hasToolCall(message)) return "";
 	return message.content
 		.filter((part) => part.type === "text" && typeof part.text === "string")
 		.map((part) => part.text)
