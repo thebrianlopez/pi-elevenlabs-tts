@@ -26,15 +26,48 @@ type SpeakState = {
 	apiBase: string;
 	maxChars: number;
 	stripCodeBlocks: boolean;
+	stability?: number;
+	similarityBoost?: number;
+	style?: number;
+	speed?: number;
+	useSpeakerBoost?: boolean;
 	lastText: string;
 	player?: ChildProcess;
 	lastTempDir?: string;
 };
 
+type PersistedConfig = Partial<Pick<SpeakState,
+	| "enabled"
+	| "voiceId"
+	| "modelId"
+	| "outputFormat"
+	| "apiBase"
+	| "maxChars"
+	| "stripCodeBlocks"
+	| "stability"
+	| "similarityBoost"
+	| "style"
+	| "speed"
+	| "useSpeakerBoost"
+>>;
+
 function envFlag(name: string, defaultValue: boolean): boolean {
 	const value = process.env[name];
 	if (value === undefined) return defaultValue;
 	return !["0", "false", "off", "no"].includes(value.toLowerCase());
+}
+
+function envOptionalFlag(name: string): boolean | undefined {
+	const value = process.env[name];
+	if (value === undefined) return undefined;
+	return !["0", "false", "off", "no"].includes(value.toLowerCase());
+}
+
+function envFloat(name: string): number | undefined {
+	const value = process.env[name];
+	if (!value) return undefined;
+	const parsed = Number.parseFloat(value);
+	return Number.isFinite(parsed) ? parsed : undefined;
 }
 
 function envInt(name: string, defaultValue: number): number {
@@ -104,7 +137,7 @@ function textForSpeech(text: string, state: SpeakState): string {
 		.trim();
 
 	if (state.stripCodeBlocks) {
-		result = result.replace(/```[\s\S]*?```/g, "\n[code block omitted]\n");
+		result = result.replace(/```[\s\S]*?```/g, "\n");
 	}
 
 	result = result.replace(/\n{3,}/g, "\n\n");
@@ -147,27 +180,49 @@ async function stopPlayback(state: SpeakState): Promise<void> {
 	}
 }
 
-async function synthesize(text: string, state: SpeakState, signal?: AbortSignal): Promise<Buffer> {
+async function elevenLabsRequest(pathname: string, state: SpeakState, options: RequestInit = {}): Promise<Response> {
 	const apiKey = await readApiKey();
 	if (!apiKey) {
 		throw new Error("ELEVENLABS_API_KEY is not set and ~/.elevenlabs/api_key was not found. Run `elevenlabs auth login`.");
 	}
 
-	const url = new URL(`/v1/text-to-speech/${state.voiceId}`, state.apiBase);
-	url.searchParams.set("output_format", state.outputFormat);
+	const url = new URL(pathname, state.apiBase);
+	return fetch(url, {
+		...options,
+		headers: {
+			"xi-api-key": apiKey,
+			...(options.headers ?? {}),
+		},
+	});
+}
 
-	const response = await fetch(url, {
+function voiceSettings(state: SpeakState): Record<string, number | boolean> | undefined {
+	const settings: Record<string, number | boolean> = {};
+	if (state.stability !== undefined) settings.stability = state.stability;
+	if (state.similarityBoost !== undefined) settings.similarity_boost = state.similarityBoost;
+	if (state.style !== undefined) settings.style = state.style;
+	if (state.speed !== undefined) settings.speed = state.speed;
+	if (state.useSpeakerBoost !== undefined) settings.use_speaker_boost = state.useSpeakerBoost;
+	return Object.keys(settings).length > 0 ? settings : undefined;
+}
+
+async function synthesize(text: string, state: SpeakState, signal?: AbortSignal): Promise<Buffer> {
+	const pathname = `/v1/text-to-speech/${state.voiceId}?output_format=${encodeURIComponent(state.outputFormat)}`;
+	const body: Record<string, unknown> = {
+		text,
+		model_id: state.modelId,
+	};
+	const settings = voiceSettings(state);
+	if (settings) body.voice_settings = settings;
+
+	const response = await elevenLabsRequest(pathname, state, {
 		method: "POST",
 		signal,
 		headers: {
-			"xi-api-key": apiKey,
 			"content-type": "application/json",
 			accept: "audio/mpeg",
 		},
-		body: JSON.stringify({
-			text,
-			model_id: state.modelId,
-		}),
+		body: JSON.stringify(body),
 	});
 
 	const bytes = Buffer.from(await response.arrayBuffer());
@@ -225,14 +280,102 @@ function createInitialState(): SpeakState {
 		apiBase: process.env.ELEVENLABS_API_BASE ?? DEFAULT_API_BASE,
 		maxChars: envInt("ELEVENLABS_MAX_CHARS", DEFAULT_MAX_CHARS),
 		stripCodeBlocks: envFlag("ELEVENLABS_STRIP_CODE_BLOCKS", true),
+		stability: envFloat("ELEVENLABS_STABILITY"),
+		similarityBoost: envFloat("ELEVENLABS_SIMILARITY_BOOST"),
+		style: envFloat("ELEVENLABS_STYLE"),
+		speed: envFloat("ELEVENLABS_SPEED"),
+		useSpeakerBoost: envOptionalFlag("ELEVENLABS_USE_SPEAKER_BOOST"),
 		lastText: "",
 	};
+}
+
+function persistedConfig(state: SpeakState): PersistedConfig {
+	return {
+		enabled: state.enabled,
+		voiceId: state.voiceId,
+		modelId: state.modelId,
+		outputFormat: state.outputFormat,
+		apiBase: state.apiBase,
+		maxChars: state.maxChars,
+		stripCodeBlocks: state.stripCodeBlocks,
+		stability: state.stability,
+		similarityBoost: state.similarityBoost,
+		style: state.style,
+		speed: state.speed,
+		useSpeakerBoost: state.useSpeakerBoost,
+	};
+}
+
+function applyPersistedConfig(state: SpeakState, config: PersistedConfig) {
+	if (typeof config.enabled === "boolean") state.enabled = config.enabled;
+	if (typeof config.voiceId === "string") state.voiceId = config.voiceId;
+	if (typeof config.modelId === "string") state.modelId = config.modelId;
+	if (typeof config.outputFormat === "string") state.outputFormat = config.outputFormat;
+	if (typeof config.apiBase === "string") state.apiBase = config.apiBase;
+	if (typeof config.maxChars === "number") state.maxChars = config.maxChars;
+	if (typeof config.stripCodeBlocks === "boolean") state.stripCodeBlocks = config.stripCodeBlocks;
+	if (typeof config.stability === "number") state.stability = config.stability;
+	if (typeof config.similarityBoost === "number") state.similarityBoost = config.similarityBoost;
+	if (typeof config.style === "number") state.style = config.style;
+	if (typeof config.speed === "number") state.speed = config.speed;
+	if (typeof config.useSpeakerBoost === "boolean") state.useSpeakerBoost = config.useSpeakerBoost;
+}
+
+function restorePersistedConfig(state: SpeakState, ctx: ExtensionContext) {
+	for (const entry of ctx.sessionManager.getBranch()) {
+		if (entry.type === "custom" && entry.customType === EXTENSION_ID && typeof entry.data === "object" && entry.data !== null) {
+			applyPersistedConfig(state, entry.data as PersistedConfig);
+		}
+	}
+}
+
+function parseBoolean(value: string, name: string): boolean {
+	const normalized = value.toLowerCase();
+	if (["1", "true", "on", "yes"].includes(normalized)) return true;
+	if (["0", "false", "off", "no"].includes(normalized)) return false;
+	throw new Error(`Usage: /speak ${name} on|off`);
+}
+
+function parseNumber(value: string, name: string, min: number, max: number): number {
+	const parsed = Number.parseFloat(value);
+	if (!Number.isFinite(parsed) || parsed < min || parsed > max) {
+		throw new Error(`Usage: /speak ${name} <${min}-${max}>`);
+	}
+	return parsed;
+}
+
+function configSummary(state: SpeakState): string {
+	return [
+		`enabled=${state.enabled}`,
+		`voice=${state.voiceId}`,
+		`model=${state.modelId}`,
+		`stability=${state.stability ?? "default"}`,
+		`similarity=${state.similarityBoost ?? "default"}`,
+		`style=${state.style ?? "default"}`,
+		`speed=${state.speed ?? "default"}`,
+		`boost=${state.useSpeakerBoost ?? "default"}`,
+	].join("; ");
+}
+
+async function listVoices(state: SpeakState, search: string, signal?: AbortSignal): Promise<string> {
+	const response = await elevenLabsRequest("/v1/voices", state, { method: "GET", signal });
+	const payload = await response.json() as { voices?: Array<{ voice_id?: string; name?: string; category?: string }> };
+	if (!response.ok) throw new Error(`ElevenLabs HTTP ${response.status}: ${JSON.stringify(payload).slice(0, 1000)}`);
+
+	const query = search.trim().toLowerCase();
+	const voices = (payload.voices ?? [])
+		.filter((voice) => !query || `${voice.name ?? ""} ${voice.voice_id ?? ""}`.toLowerCase().includes(query))
+		.slice(0, 10)
+		.map((voice) => `${voice.name ?? "Unnamed"} — ${voice.voice_id ?? "missing-id"}${voice.category ? ` (${voice.category})` : ""}`);
+
+	return voices.length > 0 ? voices.join("\n") : `No voices found${search ? ` for "${search}"` : ""}.`;
 }
 
 export default function (pi: ExtensionAPI) {
 	const state = createInitialState();
 
 	pi.on("session_start", async (_event, ctx) => {
+		restorePersistedConfig(state, ctx);
 		if (ctx.hasUI) updateStatus(state, ctx);
 	});
 
@@ -257,18 +400,21 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.registerCommand("speak", {
-		description: "Control ElevenLabs TTS read-aloud: /speak on|off|last|stop|status|voice <id>|model <id>",
+		description: "Control ElevenLabs TTS: /speak on|off|last|stop|status|voices [search]|voice <id>|model <id>|stability <0-1>|similarity <0-1>|style <0-1>|speed <0.7-1.2>|boost on|off",
 		handler: async (args, ctx) => {
 			const [command, ...rest] = args.trim().split(/\s+/).filter(Boolean);
 			const value = rest.join(" ");
+			let shouldPersist = false;
 
 			try {
 				switch (command ?? "status") {
 					case "on":
 						state.enabled = true;
+						shouldPersist = true;
 						break;
 					case "off":
 						state.enabled = false;
+						shouldPersist = true;
 						await stopPlayback(state);
 						break;
 					case "stop":
@@ -278,25 +424,53 @@ export default function (pi: ExtensionAPI) {
 						if (!state.lastText) throw new Error("No previous assistant text to speak.");
 						await speak(state.lastText, state, ctx.signal);
 						break;
+					case "voices":
+						ctx.ui.notify(await listVoices(state, value, ctx.signal), "info");
+						return;
 					case "voice":
 						if (!value) throw new Error("Usage: /speak voice <voice-id>");
 						state.voiceId = value;
+						shouldPersist = true;
 						break;
 					case "model":
 						if (!value) throw new Error("Usage: /speak model <model-id>");
 						state.modelId = value;
+						shouldPersist = true;
+						break;
+					case "stability":
+						state.stability = parseNumber(value, "stability", 0, 1);
+						shouldPersist = true;
+						break;
+					case "similarity":
+						state.similarityBoost = parseNumber(value, "similarity", 0, 1);
+						shouldPersist = true;
+						break;
+					case "style":
+						state.style = parseNumber(value, "style", 0, 1);
+						shouldPersist = true;
+						break;
+					case "speed":
+						state.speed = parseNumber(value, "speed", 0.7, 1.2);
+						shouldPersist = true;
+						break;
+					case "boost":
+						state.useSpeakerBoost = parseBoolean(value, "boost");
+						shouldPersist = true;
+						break;
+					case "reset":
+						Object.assign(state, createInitialState(), { lastText: state.lastText, player: state.player, lastTempDir: state.lastTempDir });
+						shouldPersist = true;
 						break;
 					case "status":
+					case "config":
 						break;
 					default:
-						throw new Error("Usage: /speak on|off|last|stop|status|voice <id>|model <id>");
+						throw new Error("Usage: /speak on|off|last|stop|status|voices [search]|voice <id>|model <id>|stability <0-1>|similarity <0-1>|style <0-1>|speed <0.7-1.2>|boost on|off|reset");
 				}
 
+				if (shouldPersist) pi.appendEntry(EXTENSION_ID, persistedConfig(state));
 				updateStatus(state, ctx);
-				ctx.ui.notify(
-					`ElevenLabs TTS ${state.enabled ? "on" : "off"}; voice=${state.voiceId}; model=${state.modelId}`,
-					"info",
-				);
+				ctx.ui.notify(`ElevenLabs TTS config: ${configSummary(state)}`, "info");
 			} catch (error) {
 				ctx.ui.notify(error instanceof Error ? error.message : String(error), "error");
 			}

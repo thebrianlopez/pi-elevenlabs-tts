@@ -12,7 +12,7 @@ Pi extension that reads assistant text responses aloud with ElevenLabs text-to-s
 
 ## Setup
 
-Install and authenticate the ElevenLabs CLI:
+Install and authenticate the ElevenLabs CLI. The CLI is useful for login/account setup; TTS behavior is configured in the Pi extension via environment variables and `/speak` commands.
 
 ```bash
 npm install -g @elevenlabs/cli
@@ -45,14 +45,23 @@ Then restart Pi or run `/reload`.
 Inside Pi:
 
 ```text
-/speak status
-/speak on
-/speak off
-/speak stop
-/speak last
-/speak voice <voice-id>
-/speak model <model-id>
+/speak status                  # show current config
+/speak on                      # enable auto-read
+/speak off                     # disable auto-read
+/speak stop                    # stop playback
+/speak last                    # replay last spoken assistant text
+/speak voices [search]         # list available ElevenLabs voices
+/speak voice <voice-id>        # set voice
+/speak model <model-id>        # set TTS model
+/speak stability <0-1>         # set voice stability
+/speak similarity <0-1>        # set similarity boost
+/speak style <0-1>             # set style exaggeration
+/speak speed <0.7-1.2>         # set speaking speed
+/speak boost on|off            # speaker boost
+/speak reset                   # reset to environment/default config
 ```
+
+Command changes are persisted into the current Pi session and restored after `/reload`.
 
 ## Configuration
 
@@ -67,7 +76,12 @@ Environment variables:
 | `ELEVENLABS_OUTPUT_FORMAT` | `mp3_44100_128` | ElevenLabs output format |
 | `ELEVENLABS_API_BASE` | `https://api.elevenlabs.io` | API base URL |
 | `ELEVENLABS_MAX_CHARS` | `4000` | Max characters spoken per response |
-| `ELEVENLABS_STRIP_CODE_BLOCKS` | `true` | Replace fenced code blocks with a short marker |
+| `ELEVENLABS_STRIP_CODE_BLOCKS` | `true` | Remove fenced code blocks from spoken text |
+| `ELEVENLABS_STABILITY` | ElevenLabs default | Voice stability, `0`-`1` |
+| `ELEVENLABS_SIMILARITY_BOOST` | ElevenLabs default | Similarity boost, `0`-`1` |
+| `ELEVENLABS_STYLE` | ElevenLabs default | Style exaggeration, `0`-`1` |
+| `ELEVENLABS_SPEED` | ElevenLabs default | Speaking speed, usually `0.7`-`1.2` |
+| `ELEVENLABS_USE_SPEAKER_BOOST` | ElevenLabs default | `true`/`false` speaker boost |
 | `ELEVENLABS_PLAYER` | `afplay` on macOS, `mpv --really-quiet` elsewhere | Audio player command |
 
 Example:
