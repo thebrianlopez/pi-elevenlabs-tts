@@ -1,6 +1,6 @@
 {
   "name": "pi-elevenlabs-tts",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Pi extension that reads assistant text responses aloud with ElevenLabs text-to-speech.",
   "type": "module",
   "keywords": [
