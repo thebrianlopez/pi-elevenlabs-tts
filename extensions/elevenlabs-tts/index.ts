@@ -59,6 +59,9 @@ type PersistedConfig = Partial<Pick<SpeakState,
 	| "useSpeakerBoost"
 >>;
 
+type StatusRenderer = () => void;
+type AudioActiveUpdater = (active: boolean) => void;
+
 function envFlag(name: string, defaultValue: boolean): boolean {
 	const value = process.env[name];
 	if (value === undefined) return defaultValue;
@@ -282,7 +285,7 @@ async function synthesize(text: string, state: SpeakState, signal?: AbortSignal)
 	return bytes;
 }
 
-async function speak(text: string, state: SpeakState, signal?: AbortSignal): Promise<string> {
+async function speak(text: string, state: SpeakState, signal?: AbortSignal, updateAudioActive?: AudioActiveUpdater): Promise<string> {
 	const speechText = textForSpeech(text, state);
 	if (!speechText) return "No speakable text found.";
 
@@ -293,8 +296,12 @@ async function speak(text: string, state: SpeakState, signal?: AbortSignal): Pro
 
 	await stopPlayback(state);
 
-	if (state.skipWhenAudioActive && await isMacAudioActive()) {
-		return "Skipped TTS because system audio is active.";
+	if (state.skipWhenAudioActive) {
+		const audioActive = await isMacAudioActive();
+		updateAudioActive?.(audioActive);
+		if (audioActive) return "Skipped TTS because system audio is active.";
+	} else {
+		updateAudioActive?.(false);
 	}
 
 	const controller = new AbortController();
@@ -340,21 +347,32 @@ async function speak(text: string, state: SpeakState, signal?: AbortSignal): Pro
 	}
 }
 
-function updateStatus(state: SpeakState, ctx: ExtensionContext | ExtensionCommandContext) {
+function createStatusRenderer(state: SpeakState, ctx: ExtensionContext | ExtensionCommandContext): StatusRenderer {
 	const theme = ctx.ui.theme;
-	const audioBlocked = state.enabled && state.skipWhenAudioActive && state.audioActive;
-	const icon = audioBlocked ? "🔕" : state.enabled ? "🔊" : "🔇";
-	const text = audioBlocked ? `${icon} 11Labs audio` : `${icon} 11Labs ${state.enabled ? "on" : "off"}`;
-	const color = audioBlocked ? "warning" : state.enabled ? "success" : "dim";
-	ctx.ui.setStatus(EXTENSION_ID, theme.fg(color, text));
+	const setStatus = ctx.ui.setStatus.bind(ctx.ui);
+	return () => {
+		const audioBlocked = state.enabled && state.skipWhenAudioActive && state.audioActive;
+		const icon = audioBlocked ? "🔕" : state.enabled ? "🔊" : "🔇";
+		const text = audioBlocked ? `${icon} 11Labs audio` : `${icon} 11Labs ${state.enabled ? "on" : "off"}`;
+		const color = audioBlocked ? "warning" : state.enabled ? "success" : "dim";
+		setStatus(EXTENSION_ID, theme.fg(color, text));
+	};
+}
+
+function updateStatus(state: SpeakState, ctx: ExtensionContext | ExtensionCommandContext) {
+	createStatusRenderer(state, ctx)();
+}
+
+function updateAudioActiveState(state: SpeakState, audioActive: boolean, renderStatus?: StatusRenderer) {
+	if (state.audioActive !== audioActive) {
+		state.audioActive = audioActive;
+		renderStatus?.();
+	}
 }
 
 async function refreshAudioActiveStatus(state: SpeakState, ctx: ExtensionContext | ExtensionCommandContext): Promise<void> {
 	const audioActive = state.enabled && state.skipWhenAudioActive && await isMacAudioActive();
-	if (state.audioActive !== audioActive) {
-		state.audioActive = audioActive;
-		updateStatus(state, ctx);
-	}
+	updateAudioActiveState(state, audioActive, createStatusRenderer(state, ctx));
 }
 
 function startStatusMonitor(state: SpeakState, ctx: ExtensionContext) {
@@ -502,9 +520,10 @@ export default function (pi: ExtensionAPI) {
 		// shutdown/reload, and print-mode sessions can shut down immediately after agent_end.
 		const signal = ctx.signal;
 		const notify = ctx.hasUI ? ctx.ui.notify.bind(ctx.ui) : undefined;
+		const renderStatus = ctx.hasUI ? createStatusRenderer(state, ctx) : undefined;
 
 		try {
-			await speak(state.lastText, state, signal);
+			await speak(state.lastText, state, signal, (active) => updateAudioActiveState(state, active, renderStatus));
 		} catch (error) {
 			notify?.(`ElevenLabs TTS failed: ${error instanceof Error ? error.message : String(error)}`, "error");
 		}
@@ -536,10 +555,12 @@ export default function (pi: ExtensionAPI) {
 					case "stop":
 						await stopPlayback(state);
 						break;
-					case "last":
+					case "last": {
 						if (!state.lastText) throw new Error("No previous assistant text to speak.");
-						await speak(state.lastText, state, ctx.signal);
+						const renderStatus = createStatusRenderer(state, ctx);
+						await speak(state.lastText, state, ctx.signal, (active) => updateAudioActiveState(state, active, renderStatus));
 						break;
+					}
 					case "voices":
 						ctx.ui.notify(await listVoices(state, value, ctx.signal), "info");
 						return;
