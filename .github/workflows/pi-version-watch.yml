@@ -68,11 +68,13 @@ jobs:
         if: steps.drift.outputs.needed == 'true'
         run: npm install --save-dev --save-peer "@mariozechner/pi-coding-agent@${{ steps.latest.outputs.latest }}"
 
-      - name: Typecheck against new Pi
+      - name: Typecheck and test against new Pi
         if: steps.drift.outputs.needed == 'true'
         id: gate
         continue-on-error: true
-        run: npm run check
+        run: |
+          npm run check
+          npm test
 
       - name: Advance pin and land on main
         if: steps.drift.outputs.needed == 'true' && steps.gate.outcome == 'success'
@@ -96,7 +98,7 @@ jobs:
           git commit -m "chore(deps): attempt Pi bump to ${{ steps.latest.outputs.latest }} (typecheck FAILING - do not merge blind)"
           git push --force origin "$branch"
           gh pr create --title "Pi bump to ${{ steps.latest.outputs.latest }}: typecheck failing" \
-            --body "Automated by pi-version-watch. `npm run check` failed against the new Pi. The pin on main was NOT advanced; drift detection stays active." \
+            --body "Automated by pi-version-watch. The typecheck/test gate failed against the new Pi. The pin on main was NOT advanced; drift detection stays active." \
             --base main --head "$branch"
         env:
           GH_TOKEN: ${{ github.token }}

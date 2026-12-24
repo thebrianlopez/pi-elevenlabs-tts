@@ -51,6 +51,9 @@ jobs:
       - name: Typecheck merged tree
         run: npm run check
 
+      - name: Test merged tree
+        run: npm test
+
       - name: Commit and push merge
         run: |
           git add -A

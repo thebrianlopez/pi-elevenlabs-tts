@@ -151,7 +151,7 @@ function stripUrlSchemes(text: string): string {
 // present, only that line is spoken; the rest of the response is screen text.
 const VOICE_LINE_PATTERN = /^[\t ]*[*_`#>\t ]*voice\b[^:\n]*:[\t ]*(.+?)[\t ]*$/gim;
 
-function extractVoiceLine(text: string): string | undefined {
+export function extractVoiceLine(text: string): string | undefined {
 	let last: string | undefined;
 	for (const match of text.matchAll(VOICE_LINE_PATTERN)) {
 		last = match[1];
@@ -161,7 +161,7 @@ function extractVoiceLine(text: string): string | undefined {
 	return cleaned.length > 0 ? cleaned : undefined;
 }
 
-function textForSpeech(text: string, state: SpeakState): string {
+export function textForSpeech(text: string, state: SpeakState): string {
 	const voiceLine = extractVoiceLine(text);
 	let result = stripUrlSchemes(voiceLine ?? text)
 		.replace(/\u001b\[[0-9;]*m/g, "")
