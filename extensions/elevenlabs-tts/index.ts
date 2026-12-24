@@ -147,8 +147,23 @@ function stripUrlSchemes(text: string): string {
 	});
 }
 
+// A response may end with a dedicated spoken line, "VOICE: ...". When one is
+// present, only that line is spoken; the rest of the response is screen text.
+const VOICE_LINE_PATTERN = /^[\t ]*[*_`#>\t ]*voice\b[^:\n]*:[\t ]*(.+?)[\t ]*$/gim;
+
+function extractVoiceLine(text: string): string | undefined {
+	let last: string | undefined;
+	for (const match of text.matchAll(VOICE_LINE_PATTERN)) {
+		last = match[1];
+	}
+	if (last === undefined) return undefined;
+	const cleaned = last.replace(/^[*_`#>\s]+/, "").replace(/[*_`]+$/, "").trim();
+	return cleaned.length > 0 ? cleaned : undefined;
+}
+
 function textForSpeech(text: string, state: SpeakState): string {
-	let result = stripUrlSchemes(text)
+	const voiceLine = extractVoiceLine(text);
+	let result = stripUrlSchemes(voiceLine ?? text)
 		.replace(/\u001b\[[0-9;]*m/g, "")
 		.replace(/\[([^\]]+)\]\(([^)]+)\)/g, "$1")
 		.replace(/^#{1,6}\s+/gm, "")
@@ -162,7 +177,9 @@ function textForSpeech(text: string, state: SpeakState): string {
 	result = result.replace(/\n{3,}/g, "\n\n");
 
 	if (result.length > state.maxChars) {
-		result = `${result.slice(0, state.maxChars)}\n\n[response truncated for text to speech]`;
+		const cut = result.slice(0, state.maxChars);
+		const boundary = cut.lastIndexOf(" ");
+		result = `${(boundary > 0 ? cut.slice(0, boundary) : cut).trim()}...`;
 	}
 
 	return result.trim();

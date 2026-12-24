@@ -64,6 +64,19 @@ Inside Pi:
 
 Command changes are persisted into the current Pi session and restored after `/reload`.
 
+## Voice line override
+
+Auto-read speaks the full assistant response. A response can instead end with one dedicated spoken line so tables, code, and file names stay on screen only:
+
+```text
+VOICE: Briefing rendered, boss. Details are on your screen.
+```
+
+- The line must start with `VOICE:`, optionally bolded as `**VOICE:**`.
+- When a voice line is present, only that line is spoken. Without one, the full response is spoken as before.
+- Keep the line plain prose: no markdown, tables, code fences, emoji, or URLs.
+- If several voice lines appear, the last one wins.
+
 ## Configuration
 
 Environment variables:
