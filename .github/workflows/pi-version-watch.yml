@@ -1,0 +1,102 @@
+name: Pi version watch
+
+# Companion to sync-upstream.yml: ajsharp drift answers "did the extension's
+# upstream change"; this answers "did Pi itself drift out from under the
+# extension". Pattern lifted from thebrianlopez/pi-telemetry pi-version-watch
+# (F3 drift gate, 2026-11-18): when npm shows a new @mariozechner/pi-coding-
+# agent release, install it and run the typecheck gate against it.
+#
+# Safety model:
+#   - Pinned last-verified version lives in .github/pi-verified-version.
+#   - If the typecheck passes on the new Pi: package.json/package-lock.json
+#     and the pin are committed straight to main (validation already happened
+#     in this same run; nothing left to gate on).
+#   - If it fails: nothing lands on main, the pin does NOT advance, and a PR
+#     from the bump branch is left open so the failure is visible.
+
+on:
+  schedule:
+    - cron: "0 */4 * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: pi-version-watch
+  cancel-in-progress: false
+
+jobs:
+  check-and-bump:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Resolve latest Pi version
+        id: latest
+        run: |
+          latest=$(npm view @mariozechner/pi-coding-agent version)
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+          echo "Latest pi-coding-agent: $latest"
+
+      - name: Resolve pinned (last-verified) version
+        id: pinned
+        run: |
+          pinned=$(cat .github/pi-verified-version)
+          echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
+          echo "Pinned: $pinned"
+
+      - name: Check whether a bump is needed
+        id: drift
+        run: |
+          if [ "${{ steps.latest.outputs.latest }}" = "${{ steps.pinned.outputs.pinned }}" ]; then
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Up to date -- nothing to do
+        if: steps.drift.outputs.needed == 'false'
+        run: echo "pi-coding-agent already at verified ${{ steps.pinned.outputs.pinned }}; no action."
+
+      - name: Install latest Pi packages
+        if: steps.drift.outputs.needed == 'true'
+        run: npm install --save-dev --save-peer "@mariozechner/pi-coding-agent@${{ steps.latest.outputs.latest }}"
+
+      - name: Typecheck against new Pi
+        if: steps.drift.outputs.needed == 'true'
+        id: gate
+        continue-on-error: true
+        run: npm run check
+
+      - name: Advance pin and land on main
+        if: steps.drift.outputs.needed == 'true' && steps.gate.outcome == 'success'
+        run: |
+          git config user.name "pi-version-watch[bot]"
+          git config user.email "pi-version-watch[bot]@users.noreply.github.com"
+          echo "${{ steps.latest.outputs.latest }}" > .github/pi-verified-version
+          git add package.json package-lock.json .github/pi-verified-version
+          git commit -m "chore(deps): verified against pi-coding-agent ${{ steps.latest.outputs.latest }}"
+          git push origin HEAD:main
+
+      - name: Gate failed -- open unmerged PR for review
+        if: steps.drift.outputs.needed == 'true' && steps.gate.outcome == 'failure'
+        run: |
+          git config user.name "pi-version-watch[bot]"
+          git config user.email "pi-version-watch[bot]@users.noreply.github.com"
+          branch="chore/pi-bump-${{ steps.latest.outputs.latest }}"
+          git checkout -b "$branch"
+          echo "${{ steps.latest.outputs.latest }}" > .github/pi-verified-version
+          git add package.json package-lock.json .github/pi-verified-version
+          git commit -m "chore(deps): attempt Pi bump to ${{ steps.latest.outputs.latest }} (typecheck FAILING - do not merge blind)"
+          git push --force origin "$branch"
+          gh pr create --title "Pi bump to ${{ steps.latest.outputs.latest }}: typecheck failing" \
+            --body "Automated by pi-version-watch. `npm run check` failed against the new Pi. The pin on main was NOT advanced; drift detection stays active." \
+            --base main --head "$branch"
+        env:
+          GH_TOKEN: ${{ github.token }}
